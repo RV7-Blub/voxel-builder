@@ -21,9 +21,21 @@ Validator tidak jalan untuk mode yang sedang aktif, dan berhenti sebentar setela
 |---|---|
 | Cubit kiri (jempol + telunjuk) | Taruh balok di titik cubitan, melayang di udara atau menempel ke sisi balok lain |
 | Tahan cubit kiri lalu seret | Taruh banyak balok di sepanjang jalur seret |
-| Cubit kiri di atas kotak warna | Ganti warna |
 | Cubit kanan | Hapus balok yang ditunjuk |
 | Tahan cubit kanan lalu seret | Hapus semua balok yang dilewati |
+
+**Ganti warna** (mode apa saja, tangan kiri atau kanan)
+
+Acungkan jari berurutan dari telunjuk dengan **jempol dilipat**, tahan **1 detik** dengan tangan diam:
+
+| Gestur | Warna |
+|---|---|
+| 1 jari (telunjuk) | Biru |
+| 2 jari (telunjuk + tengah) | Hitam |
+| 3 jari (telunjuk + tengah + manis) | Putih |
+| 4 jari (jempol dilipat) | Merah |
+
+Kalau jempol ikut keluar, gestur tidak dihitung (supaya tidak tertukar dengan tangan terbuka atau ancang-ancang cubit). Lama tahan diatur lewat `TAHAN_WARNA` di `tangan.py`.
 
 **Mode orbit**
 
@@ -35,7 +47,7 @@ Validator tidak jalan untuk mode yang sedang aktif, dan berhenti sebentar setela
 
 ## Tombol
 
-`1-8` warna · `U` undo · `C` hapus semua · `S` simpan · `L` buka (`dunia.json`) · `M` ganti mode · panah orbit · `+`/`-` zoom · `R` reset kamera · `V` latar kamera · `H` tukar tangan · `Q` keluar
+`1-4` warna · `U` undo · `C` hapus semua · `S` simpan · `L` buka (`dunia.json`) · `M` ganti mode · panah orbit · `+`/`-` zoom · `R` reset kamera · `V` latar kamera · `H` tukar tangan · `Q` keluar
 
 Tanpa tangan, mouse juga bisa dipakai di mode bangun: klik/seret kiri untuk taruh, klik/seret kanan untuk hapus.
 
@@ -53,7 +65,7 @@ jalankan.bat --tanpa-kamera  :: mouse dan keyboard saja
 
 - `main.py`: kamera, mode dan validator, taruh/hapus, orbit, pan, zoom, HUD
 - `dunia.py`: data balok, kamera orbit, raycast kursor, renderer hologram, simpan/buka
-- `tangan.py`: deteksi cubit, tangan terbuka, genggam, dan validator tahan
+- `tangan.py`: deteksi cubit, tangan terbuka, genggam, jumlah jari, dan validator tahan
 
 Pengaturan yang bisa diubah ada di bagian atas tiap file, misalnya `CUBIT_TUTUP`, `TAHAN_DETIK`, `ZOOM_SENSITIF`, `PAN_TUNDA`, `TRANSPARAN`, dan `NYALA`.
 

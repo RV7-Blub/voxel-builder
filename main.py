@@ -4,6 +4,8 @@ Tangan kiri  : cubit jempol + telunjuk untuk menaruh balok. Tahan cubitan lalu s
                untuk menaruh banyak balok sekaligus.
 Tangan kanan : cubit jempol + telunjuk untuk menghapus balok. Tahan lalu seret untuk
                menghapus banyak balok.
+Ganti warna  : acungkan 1-4 jari (jempol dilipat) selama 1 detik:
+               1 biru, 2 hitam, 3 putih, 4 merah.
 """
 
 import argparse
@@ -18,8 +20,8 @@ os.environ.setdefault("OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS", "0")
 import cv2
 import numpy as np
 
-from dunia import NAMA_PALET, PALET, Dunia, Kamera
-from tangan import TULANG, Tangan, Validator
+from dunia import GARIS_PALET, NAMA_PALET, PALET, Dunia, Kamera
+from tangan import TAHAN_WARNA, TULANG, Tangan, Validator
 
 JENDELA = "Voxel Builder"
 LEBAR, TINGGI = 1280, 720
@@ -49,21 +51,10 @@ def tulis(layar, teks, posisi, skala=0.55, warna=PUTIH):
 
 
 def kotak_palet(i, lebar):
-    """Posisi kotak warna ke-i (1..8) di atas layar."""
+    """Posisi kotak warna ke-i (1..4) di atas layar."""
     jumlah = len(PALET) - 1
     x = lebar // 2 - jumlah * JARAK_KOTAK // 2 + (i - 1) * JARAK_KOTAK
     return x, ATAS_KOTAK, x + UKURAN_KOTAK, ATAS_KOTAK + UKURAN_KOTAK
-
-
-def palet_di(kursor, lebar):
-    """Nomor warna yang sedang ditunjuk kursor, atau None."""
-    if kursor is None:
-        return None
-    for i in range(1, len(PALET)):
-        x1, y1, x2, y2 = kotak_palet(i, lebar)
-        if x1 - 5 <= kursor[0] <= x2 + 5 and y1 - 5 <= kursor[1] <= y2 + 5:
-            return i
-    return None
 
 
 def buka_kamera(nomor):
@@ -104,6 +95,7 @@ class Aplikasi:
         self.mode = None if pakai_kamera else "bangun"
         self.val_buka = Validator()  # tangan terbuka -> mode bangun
         self.val_genggam = Validator()  # tangan kanan digenggam -> mode orbit
+        self.val_warna = Validator(TAHAN_WARNA)  # 1-4 jari diacungkan -> ganti warna
         self.zoom_awal = None  # (jarak tangan, jarak kamera) saat zoom dua tangan dimulai
         self.terakhir_cubit = -1e9  # waktu terakhir ada cubitan, untuk jeda validator
         self.pan_mulai = None  # waktu cubit kiri dimulai di mode orbit (untuk pan)
@@ -170,7 +162,7 @@ class Aplikasi:
         huruf = chr(kode & 0xFF).lower() if kode < 256 else ""
         if huruf == "q" or kode == 27:
             return False
-        if "1" <= huruf <= "8":
+        if huruf and "1" <= huruf <= str(len(PALET) - 1):
             self.warna = int(huruf)
             self.info(f"Warna: {NAMA_PALET[self.warna]}")
         elif huruf == "u":
@@ -220,11 +212,6 @@ class Aplikasi:
             return None
         x, y = p.kursor
         if p.mulai:
-            pilih = palet_di(p.kursor, lebar)
-            if pilih is not None:
-                self.warna = pilih
-                self.info(f"Warna: {NAMA_PALET[pilih]}")
-                return None
             sel, _ = self.dunia.tembak(self.kamera, *self.kamera.sinar(x, y, lebar, tinggi))
             if sel is None:
                 return None
@@ -249,8 +236,6 @@ class Aplikasi:
 
         if not p.tahan:
             self.seret_kedalaman = None
-        if palet_di(p.kursor, lebar) is not None:
-            return None
         return self.dunia.tembak(self.kamera, *self.kamera.sinar(x, y, lebar, tinggi))[0]
 
     def tangan_hapus(self, p):
@@ -279,6 +264,13 @@ class Aplikasi:
         target = kamera_awal * np.exp(-perubahan * ZOOM_SENSITIF)
         self.kamera.atur_jarak(self.kamera.jarak + ZOOM_HALUS * (target - self.kamera.jarak))
 
+    def tangan_warna(self):
+        """Tangan yang sedang menunjukkan gestur 1-4 jari (kiri didahulukan), atau None."""
+        for tangan in (self.kiri, self.kanan):
+            if tangan.ada and tangan.jari is not None:
+                return tangan
+        return None
+
     def ganti_mode(self, mode):
         if mode != self.mode:
             self.mode = mode
@@ -303,6 +295,12 @@ class Aplikasi:
             self.ganti_mode("bangun")
         if self.val_genggam.perbarui(boleh and self.mode != "orbit" and self.kanan.genggam, waktu):
             self.ganti_mode("orbit")
+        # Ganti warna: jumlah jari dari tangan mana saja (kiri didahulukan).
+        tangan = self.tangan_warna()
+        jari = tangan.jari if tangan else None
+        if self.val_warna.perbarui(jari if boleh else None, waktu):
+            self.warna = jari
+            self.info(f"Warna: {NAMA_PALET[jari]}")
 
         if gambar_kamera is not None and self.latar_kamera:
             # Sedikit diredupkan supaya hologram lebih nyala.
@@ -336,7 +334,7 @@ class Aplikasi:
 
         self.dunia.gambar(layar, self.kamera)
         if not self.kiri.cubit:
-            self.dunia.gambar_kotak(layar, self.kamera, bayangan, PALET[self.warna], 2)
+            self.dunia.gambar_kotak(layar, self.kamera, bayangan, GARIS_PALET[self.warna], 2)
         self.dunia.gambar_kotak(layar, self.kamera, target_hapus, MERAH, 2)
         self.gambar_tangan(layar, waktu)
         if self.mode == "orbit" and self.zoom_awal is not None:
@@ -349,7 +347,7 @@ class Aplikasi:
 
     def gambar_tangan(self, layar, waktu):
         if self.mode == "bangun":
-            peran = ((self.kiri, PALET[self.warna], "KIRI: taruh"), (self.kanan, MERAH, "KANAN: hapus"))
+            peran = ((self.kiri, GARIS_PALET[self.warna], "KIRI: taruh"), (self.kanan, MERAH, "KANAN: hapus"))
         elif self.mode == "orbit" and self.zoom_awal is not None:
             peran = ((self.kiri, ORANYE, ""), (self.kanan, ORANYE, ""))  # tulisan ZOOM saja
         elif self.mode == "orbit":
@@ -361,10 +359,13 @@ class Aplikasi:
             if not tangan.ada:
                 continue
             # Cincin progres validator di telapak tangan.
+            jari = tangan.jari if tangan.jari == self.val_warna.nilai else None
             for validator, syarat, w, teks in (
                 (self.val_buka, tangan.terbuka, CYAN, "tahan terbuka: mode bangun"),
                 (self.val_genggam, tangan is self.kanan and tangan.genggam, ORANYE,
                  "tahan genggam: mode orbit"),
+                (self.val_warna, jari is not None and tangan is self.tangan_warna(),
+                 GARIS_PALET[jari or 1], f"{jari} jari: {NAMA_PALET[jari or 1]}"),
             ):
                 p = validator.progres(waktu)
                 if syarat and p is not None:
@@ -385,15 +386,15 @@ class Aplikasi:
 
     def gambar_hud(self, layar):
         tinggi, lebar = layar.shape[:2]
-        pilih = palet_di(self.kiri.kursor if self.kiri.ada else self.mouse, lebar)
         for i in range(1, len(PALET)):
             x1, y1, x2, y2 = kotak_palet(i, lebar)
             cv2.rectangle(layar, (x1, y1), (x2, y2), PALET[i], -1)
-            tepi = PUTIH if i == self.warna else (60, 60, 60)
+            tepi = PUTIH if i == self.warna else (110, 110, 110)
             cv2.rectangle(layar, (x1, y1), (x2, y2), tepi, 3 if i == self.warna else 1)
-            if i == pilih:
-                cv2.rectangle(layar, (x1 - 4, y1 - 4), (x2 + 4, y2 + 4), (90, 255, 255), 2)
             tulis(layar, str(i), (x1 + 4, y2 - 6), 0.45)
+        x1 = kotak_palet(1, lebar)[0]
+        tulis(layar, "acungkan 1-4 jari (jempol dilipat) 1 dtk = ganti warna",
+              (x1 - 120, ATAS_KOTAK + UKURAN_KOTAK + 22), 0.45, (200, 200, 200))
         tulis(layar, f"Warna: {NAMA_PALET[self.warna]}  |  Balok: {self.dunia.jumlah()}",
               (14, tinggi - 44))
         bantuan = {
@@ -403,13 +404,13 @@ class Aplikasi:
                      "jauhkan/dekatkan = zoom  |  buka tangan 2.5 dtk = mode bangun",
         }.get(self.mode, "Buka tangan 2.5 detik = mode bangun  |  genggam tangan kanan 2.5 detik = mode orbit")
         tulis(layar, bantuan, (14, tinggi - 16), 0.45)
-        tulis(layar, "1-8 warna  U undo  C hapus semua  S simpan  L buka  M ganti mode  panah/+- kamera  "
+        tulis(layar, "1-4 warna  U undo  C hapus semua  S simpan  L buka  M ganti mode  panah/+- kamera  "
               "R reset  V latar  H tukar  Q keluar", (14, tinggi - 70), 0.45, (200, 200, 200))
         teks_mode, warna_mode = {"bangun": ("MODE: BANGUN", CYAN), "orbit": ("MODE: ORBIT", ORANYE)}.get(
             self.mode, ("MODE: TERKUNCI", (170, 170, 170)))
         tulis(layar, teks_mode, (14, 58), 0.7, warna_mode)
         if time.monotonic() - self.waktu_pesan < 2.0:
-            tulis(layar, self.pesan, (lebar // 2 - 120, 100), 0.7, (90, 255, 255))
+            tulis(layar, self.pesan, (lebar // 2 - 120, 125), 0.7, (90, 255, 255))
 
     def tutup(self):
         self.pekerja.shutdown()

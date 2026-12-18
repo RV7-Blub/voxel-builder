@@ -1,4 +1,4 @@
-"""Membaca gestur dari 21 titik MediaPipe Hands: cubit, tangan terbuka, dan genggam."""
+"""Membaca gestur dari 21 titik MediaPipe Hands: cubit, tangan terbuka, genggam, dan jumlah jari."""
 
 import numpy as np
 
@@ -23,6 +23,14 @@ GENGGAM_MAKS = 0.5  # ujung jari ke pusat telapak / ukuran tangan saat menggengg
 GENGGAM_LURUS_MAKS = 0.6  # kelurusan 3D tiap jari harus di bawah ini (jari benar-benar melengkung)
 DIAM_MAKS = 0.035  # gerak telapak per frame / ukuran tangan; tangan harus hampir diam
 
+# Gestur jumlah jari untuk ganti warna: 1-4 jari diacungkan berurutan dari telunjuk,
+# jempol dilipat ke telapak (kalau jempol keluar, tidak dihitung).
+TAHAN_WARNA = 1.0  # detik gestur jari harus ditahan
+ACUNG_LURUS_MIN = 0.9  # kelurusan minimal jari yang diacungkan
+ACUNG_PANJANG = 0.85  # jari diacungkan minimal sepanjang ini x PANJANG_MIN
+LIPAT_LURUS_MAKS = 0.8  # kelurusan maksimal jari yang dilipat
+JEMPOL_LIPAT_MAKS = 0.95  # ujung jempol ke pangkal kelingking / ukuran tangan saat dilipat
+
 
 def bentuk_jari(p3):
     """Untuk tiap jari (telunjuk..kelingking) di 3D: (kelurusan, panjang relatif).
@@ -38,6 +46,28 @@ def bentuk_jari(p3):
         lurus = np.linalg.norm(ruas[-1] - ruas[0])
         hasil.append((lurus / panjang_ruas, lurus / ukuran))
     return hasil
+
+
+def hitung_jari(bentuk, tekuk, jempol_lipat):
+    """Jumlah jari yang diacungkan (1-4), atau None kalau bukan gestur angka yang jelas.
+
+    Jari yang diacungkan harus berurutan dari telunjuk (1 = telunjuk, 2 = telunjuk +
+    tengah, dst), sisanya benar-benar dilipat. Jari setengah tekuk membuatnya None.
+    """
+    if not jempol_lipat:
+        return None
+    acung = []
+    for (lurus, panjang), batas, ditekuk in zip(bentuk, PANJANG_MIN, tekuk):
+        if lurus > ACUNG_LURUS_MIN and panjang > ACUNG_PANJANG * batas and not ditekuk:
+            acung.append(True)
+        elif ditekuk and lurus < LIPAT_LURUS_MAKS:
+            acung.append(False)
+        else:
+            return None
+    jumlah = sum(acung)
+    if jumlah == 0 or acung != [True] * jumlah + [False] * (4 - jumlah):
+        return None
+    return jumlah
 
 
 def jari_tekuk(px):
@@ -59,6 +89,7 @@ class Tangan:
         self.mulai = False  # cubitan baru dimulai di frame ini
         self.terbuka = False  # kelima jari lurus
         self.genggam = False  # keempat jari menekuk (kepalan)
+        self.jari = None  # 1-4 jari diacungkan (gestur ganti warna), atau None
         self.titik = None  # 21 titik di layar, untuk digambar
         self.telapak = None  # pusat telapak, tempat cincin progres validator
         self.gerak = 0.0  # kecepatan telapak (dihaluskan), untuk syarat tangan diam
@@ -93,6 +124,10 @@ class Tangan:
         dekat_telapak = all(np.linalg.norm(px[u] - telapak) / ukuran < GENGGAM_MAKS for u, _ in JARI)
         melengkung = all(lurus < GENGGAM_LURUS_MAKS for lurus, _ in bentuk)
         self.genggam = sum(tekuk) >= 4 and dekat_telapak and melengkung and diam
+        # Gestur angka: tangan diam dan tidak sedang mencubit.
+        jempol_lipat = np.linalg.norm(px[JEMPOL] - px[PANGKAL_KELINGKING]) < JEMPOL_LIPAT_MAKS * ukuran
+        jari = hitung_jari(bentuk, tekuk, jempol_lipat)
+        self.jari = jari if diam and rasio > CUBIT_BUKA else None
 
         # Kepalan juga membuat jempol dekat telunjuk: jangan dianggap cubit.
         if not self.cubit and rasio < CUBIT_TUTUP and not tekuk[0]:
@@ -113,20 +148,26 @@ class Tangan:
 
 
 class Validator:
-    """Gestur harus ditahan TAHAN_DETIK detik sebelum dianggap sah."""
+    """Gestur harus ditahan beberapa detik (bawaan TAHAN_DETIK) sebelum dianggap sah."""
 
-    def __init__(self):
+    def __init__(self, tahan=TAHAN_DETIK):
+        self.tahan = tahan
         self.awal = None
         self.terakhir = None
         self.sudah = False
+        self.nilai = None  # gestur yang sedang ditahan (misal jumlah jari)
 
     def perbarui(self, kondisi, waktu):
-        """Mengembalikan True satu kali, tepat saat gestur sudah ditahan cukup lama."""
+        """Mengembalikan True satu kali, tepat saat gestur sudah ditahan cukup lama.
+
+        kondisi boleh bool atau nilai (misal jumlah jari): kalau nilainya berganti,
+        hitungan diulang dari awal.
+        """
         if kondisi:
-            if self.awal is None or waktu - self.terakhir > TOLERANSI:
-                self.awal, self.sudah = waktu, False
+            if self.awal is None or waktu - self.terakhir > TOLERANSI or kondisi != self.nilai:
+                self.awal, self.sudah, self.nilai = waktu, False, kondisi
             self.terakhir = waktu
-            if not self.sudah and waktu - self.awal >= TAHAN_DETIK:
+            if not self.sudah and waktu - self.awal >= self.tahan:
                 self.sudah = True
                 return True
         elif self.terakhir is not None and waktu - self.terakhir > TOLERANSI:
@@ -139,7 +180,7 @@ class Validator:
             return None
         if waktu - self.awal < MULAI_TAMPIL:  # gestur sekilas tidak perlu memunculkan cincin
             return None
-        return min(1.0, (waktu - self.awal) / TAHAN_DETIK)
+        return min(1.0, (waktu - self.awal) / self.tahan)
 
 
 TULANG = [(0, 1), (1, 2), (2, 3), (3, 4), (0, 5), (5, 6), (6, 7), (7, 8), (5, 9), (9, 10),

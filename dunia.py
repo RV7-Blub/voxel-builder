@@ -16,19 +16,18 @@ DEKAT = 0.2  # bidang potong dekat kamera
 TRANSPARAN = 0.40  # kepekatan isi balok (0 = cuma kerangka, 1 = padat)
 NYALA = 0.9  # kekuatan efek glow garis tepi
 
-# Warna BGR neon. Indeks 0 berarti kosong, jadi palet mulai dari 1.
+# Warna BGR. Indeks 0 berarti kosong, jadi palet mulai dari 1.
+# Nomornya sama dengan jumlah jari untuk memilih warna (1 jari = biru, dst).
 PALET = [
     None,
-    (230, 220, 40),  # cyan
-    (230, 80, 240),  # magenta
-    (90, 240, 90),  # hijau
-    (40, 160, 255),  # oranye
-    (40, 230, 250),  # kuning
-    (80, 80, 255),  # merah
     (255, 130, 60),  # biru
+    (25, 25, 25),  # hitam
     (245, 245, 245),  # putih
+    (60, 60, 255),  # merah
 ]
-NAMA_PALET = [None, "cyan", "magenta", "hijau", "oranye", "kuning", "merah", "biru", "putih"]
+NAMA_PALET = [None, "biru", "hitam", "putih", "merah"]
+# Warna garis tepi. Hitam diberi tepi abu-abu, karena glow hitam tidak terlihat.
+GARIS_PALET = [None, PALET[1], (130, 130, 130), PALET[3], PALET[4]]
 
 # (normal, 4 sudut berurutan, kecerahan). Sudut relatif terhadap pojok balok.
 ARAH = [
@@ -246,9 +245,9 @@ class Dunia:
                 continue
             sudut.append(sel[:, None, :] + np.array(pojok)[None])
             normal.append(np.repeat([[nx, ny, nz]], len(sel), 0))
-            dasar = np.array([PALET[c] for c in self.blok[sel[:, 0], sel[:, 1], sel[:, 2]]], float)
-            warna.append(dasar * kecerahan)
-            garis.append(dasar)
+            isi = self.blok[sel[:, 0], sel[:, 1], sel[:, 2]]
+            warna.append(np.array([PALET[c] for c in isi], float) * kecerahan)
+            garis.append(np.array([GARIS_PALET[c] for c in isi], float))
         if sudut:
             self._muka = (np.concatenate(sudut).astype(float), np.concatenate(normal).astype(float),
                           np.concatenate(warna), np.concatenate(garis))
