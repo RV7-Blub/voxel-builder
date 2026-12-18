@@ -3,7 +3,7 @@
 Tidak ada lantai atau batas dunia yang digambar: balok cuma melayang di udara.
 Tidak memakai engine 3D: setiap sisi balok diproyeksikan perspektif dengan NumPy,
 lalu digambar dari yang paling jauh ke yang paling dekat (painter's algorithm),
-semi-transparan dengan garis tepi yang menyala.
+berupa kerangka dengan isi tipis dan glow redup.
 """
 
 import json
@@ -13,8 +13,10 @@ import numpy as np
 
 UKURAN = 20  # ruang sel di setiap sumbu (tidak terlihat, cuma batas penyimpanan)
 DEKAT = 0.2  # bidang potong dekat kamera
-TRANSPARAN = 0.40  # kepekatan isi balok (0 = cuma kerangka, 1 = padat)
-NYALA = 0.9  # kekuatan efek glow garis tepi
+TRANSPARAN = 0.10  # kepekatan isi balok (0 = cuma kerangka, 1 = padat)
+NYALA = 0.25  # kekuatan efek glow garis tepi (0 = tanpa glow)
+TERANG_GARIS = 0.85  # kecerahan garis kerangka depan (1 = warna penuh)
+TEBAL_GARIS = 2  # tebal garis kerangka depan (piksel)
 
 # Warna BGR. Indeks 0 berarti kosong, jadi palet mulai dari 1.
 # Nomornya sama dengan jumlah jari untuk memilih warna (1 jari = biru, dst).
@@ -270,7 +272,7 @@ class Dunia:
 
         # 1. Kerangka sisi belakang tipis dan redup: kesan tembus pandang ala hologram.
         for i in belakang:
-            cv2.polylines(layar, [xy[i]], True, terang(garis[i], 0.45), 1, cv2.LINE_AA, 4)
+            cv2.polylines(layar, [xy[i]], True, terang(garis[i], 0.35), 1, cv2.LINE_AA, 4)
 
         # 2. Isi sisi depan, dari jauh ke dekat, lalu dicampur ke gambar kamera.
         jarak = ((pusat[depan] - posisi) ** 2).sum(1)
@@ -280,14 +282,16 @@ class Dunia:
             cv2.fillConvexPoly(lapisan, xy[i], terang(warna[i], 1.0), cv2.LINE_AA, 4)
         cv2.addWeighted(lapisan, TRANSPARAN, layar, 1 - TRANSPARAN, 0, layar)
 
-        # 3. Garis tepi sisi depan yang menyala (glow = garis tebal yang diburamkan).
-        nyala = np.zeros_like(layar)
+        # 3. Kerangka sisi depan, dengan glow tipis (garis yang diburamkan).
+        if NYALA > 0:
+            nyala = np.zeros_like(layar)
+            for i in urut:
+                cv2.polylines(nyala, [xy[i]], True, terang(garis[i], 1.0), 3, cv2.LINE_AA, 4)
+            nyala = cv2.GaussianBlur(nyala, (0, 0), 4)
+            cv2.addWeighted(layar, 1.0, nyala, NYALA, 0, layar)
         for i in urut:
-            cv2.polylines(nyala, [xy[i]], True, terang(garis[i], 1.0), 5, cv2.LINE_AA, 4)
-        nyala = cv2.GaussianBlur(nyala, (0, 0), 6)
-        cv2.addWeighted(layar, 1.0, nyala, NYALA, 0, layar)
-        for i in urut:
-            cv2.polylines(layar, [xy[i]], True, terang(garis[i], 1.25), 1, cv2.LINE_AA, 4)
+            cv2.polylines(layar, [xy[i]], True, terang(garis[i], TERANG_GARIS), TEBAL_GARIS,
+                          cv2.LINE_AA, 4)
 
     def gambar_kotak(self, layar, kamera, sel, warna, tebal=2):
         """Kerangka satu sel, dipakai untuk bayangan balok dan penanda hapus."""

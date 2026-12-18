@@ -1,6 +1,6 @@
 # Voxel Builder
 
-Bangun balok hologram 3D dengan tangan lewat webcam. Tangan dilacak MediaPipe Hands, lalu balok neon semi-transparan digambar melayang di atas gambar kamera dengan OpenCV + NumPy (proyeksi perspektif dan painter's algorithm, tanpa engine 3D).
+Bangun balok hologram 3D dengan tangan lewat webcam. Tangan dilacak MediaPipe Hands, lalu balok berupa kerangka (isi tipis, glow redup) digambar melayang di atas gambar kamera dengan OpenCV + NumPy (proyeksi perspektif dan painter's algorithm, tanpa engine 3D).
 
 ## Mode dan validator
 
@@ -67,6 +67,6 @@ jalankan.bat --tanpa-kamera  :: mouse dan keyboard saja
 - `dunia.py`: data balok, kamera orbit, raycast kursor, renderer hologram, simpan/buka
 - `tangan.py`: deteksi cubit, tangan terbuka, genggam, jumlah jari, dan validator tahan
 
-Pengaturan yang bisa diubah ada di bagian atas tiap file, misalnya `CUBIT_TUTUP`, `TAHAN_DETIK`, `ZOOM_SENSITIF`, `PAN_TUNDA`, `TRANSPARAN`, dan `NYALA`.
+Pengaturan yang bisa diubah ada di bagian atas tiap file, misalnya `CUBIT_TUTUP`, `TAHAN_DETIK`, `ZOOM_SENSITIF`, `PAN_TUNDA`, `TRANSPARAN`, `NYALA`, `TERANG_GARIS`, dan `TEBAL_GARIS`.
 
 **Teknologi:** Python 3.11, MediaPipe Hands, OpenCV, NumPy
