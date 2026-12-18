@@ -184,11 +184,12 @@ class Dunia:
     def jumlah(self):
         return int((self.blok > 0).sum())
 
-    def simpan(self, nama):
+    def simpan(self, nama, ekstra=None):
+        """ekstra: data lain yang ikut disimpan di file yang sama (misal coretan)."""
         data = [[int(x), int(y), int(z), int(self.blok[x, y, z])]
                 for x, y, z in np.argwhere(self.blok > 0)]
         with open(nama, "w", encoding="utf-8") as f:
-            json.dump({"ukuran": list(self.blok.shape), "blok": data}, f)
+            json.dump({"ukuran": list(self.blok.shape), "blok": data, **(ekstra or {})}, f)
 
     def buka(self, nama):
         with open(nama, encoding="utf-8") as f:

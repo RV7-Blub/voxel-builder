@@ -4,11 +4,14 @@ Tangan kiri  : cubit jempol + telunjuk untuk menaruh balok. Tahan cubitan lalu s
                untuk menaruh banyak balok sekaligus.
 Tangan kanan : cubit jempol + telunjuk untuk menghapus balok. Tahan lalu seret untuk
                menghapus banyak balok.
+Mode coret   : genggam tangan kiri 2,5 detik. Cubit kiri untuk mencoret, cubit kanan
+               untuk menangkap dan menggeser coretan (lepas di tepi layar = buang).
 Ganti warna  : acungkan 1-4 jari (jempol dilipat) selama 1 detik:
                1 biru, 2 hitam, 3 putih, 4 merah.
 """
 
 import argparse
+import json
 import os
 import sys
 import time
@@ -23,6 +26,7 @@ import numpy as np
 from dunia import GARIS_PALET, NAMA_PALET, PALET, Dunia, Kamera
 from tangan import TAHAN_WARNA, TULANG, Tangan, Validator
 import hud
+from coretan import LEPAS_TENGGANG, SOROT_INGAT, TANGKAP_AWAL, TEPI_HILANG, Coretan
 
 JENDELA = "Voxel Builder"
 LEBAR, TINGGI = 1280, 720
@@ -31,6 +35,7 @@ FILE_SIMPAN = "dunia.json"
 MERAH = hud.BAHAYA
 CYAN = hud.AKSEN_BANGUN
 ORANYE = hud.AKSEN_ORBIT
+STRANGE = hud.AKSEN_CORET
 WARNA_TULANG = (200, 180, 70)  # kerangka tangan, sengaja tidak terlalu terang
 
 # Zoom dua tangan (mode orbit). Makin kecil ZOOM_SENSITIF makin pelan zoom-nya.
@@ -39,6 +44,14 @@ ZOOM_ZONA_MATI = 0.05  # perubahan jarak tangan di bawah 5% diabaikan
 ZOOM_HALUS = 0.25  # 0..1, makin kecil makin halus meluncurnya
 JEDA_SETELAH_CUBIT = 1.0  # detik; validator diam sebentar setelah cubitan dilepas
 PAN_TUNDA = 0.15  # detik cubit kiri ditahan sendirian sebelum mulai menggeser (pan)
+# Label kiri/kanan dari MediaPipe kadang tertukar sesaat kalau cuma satu tangan terlihat.
+# Selama tangan yang sama terus dilacak, labelnya di-voting: satu-dua label salah tidak
+# mengubah perannya.
+JEJAK_DETIK = 0.5  # berapa lama posisi tangan terakhir diingat
+JEJAK_JARAK = 0.18  # jarak pergelangan (dalam lebar gambar) yang masih dianggap tangan yang sama
+VOTING_PUDAR = 0.8  # bobot suara lama tiap frame (makin besar makin lama "ingat")
+VOTING_GANTI = 1.5  # skor yang dibutuhkan untuk mengganti peran tangan yang sedang dilacak
+PENA_STABIL = 0.15  # detik tangan kiri harus terlihat stabil sebelum pena boleh turun
 
 # Kode tombol panah dari cv2.waitKeyEx di Windows
 KIRI, ATAS, KANAN, BAWAH = 2424832, 2490368, 2555904, 2621440
@@ -68,6 +81,18 @@ class Penunjuk:
 class Aplikasi:
     def __init__(self, pakai_kamera):
         self.dunia = Dunia()
+        self.coretan = Coretan(LEBAR, TINGGI)
+        self.pegang = None  # indeks coretan yang sedang dipegang tangan kanan
+        self.kursor_pegang = None  # posisi kursor kanan frame lalu, untuk menggeser coretan
+        self.pegang_tepi = False  # coretan yang dipegang sedang berada di tepi layar (siap dibuang)
+        self.lepas_sejak = None  # waktu cubitan/tangan kanan hilang saat memegang (masa tenggang)
+        self.pegang_hilang = False  # tangan kanan sempat tidak terlihat selama masa tenggang
+        self.sorot_lalu = (None, -1e9)  # (coretan yang terakhir disorot, waktunya)
+        self.cubit_kanan_sejak = -1e9  # waktu cubitan kanan dimulai (untuk TANGKAP_AWAL)
+        self.waktu_lalu = None
+        self.jejak = {"kiri": (None, -1e9), "kanan": (None, -1e9)}  # (posisi pergelangan, waktu)
+        self.satu = None  # pelacak satu tangan: {"pos", "waktu", "skor" (+ kiri / - kanan), "peran"}
+        self.kiri_sejak = None  # waktu tangan kiri mulai terlihat terus-menerus
         self.kamera = Kamera()
         self.kiri, self.kanan = Tangan(), Tangan()
         self.warna = 1
@@ -79,11 +104,12 @@ class Aplikasi:
         # Seret taruh: kedalaman bidang tempat balok disusun dan titik seret terakhir.
         self.seret_kedalaman = None
         self.seret_titik = None
-        # Mode: None (terkunci), "bangun" (taruh + hapus), atau "orbit".
+        # Mode: None (terkunci), "bangun" (taruh + hapus), "orbit", atau "coret".
         # Tanpa kamera langsung mode bangun supaya mouse bisa dipakai.
         self.mode = None if pakai_kamera else "bangun"
         self.val_buka = Validator()  # tangan terbuka -> mode bangun
         self.val_genggam = Validator()  # tangan kanan digenggam -> mode orbit
+        self.val_coret = Validator()  # tangan kiri digenggam -> mode coret
         self.val_warna = Validator(TAHAN_WARNA)  # 1-4 jari diacungkan -> ganti warna
         self.zoom_awal = None  # (jarak tangan, jarak kamera) saat zoom dua tangan dimulai
         self.terakhir_cubit = -1e9  # waktu terakhir ada cubitan, untuk jeda validator
@@ -128,8 +154,8 @@ class Aplikasi:
         kecil = cv2.resize(frame, (LEBAR_PROSES, round(tinggi * LEBAR_PROSES / lebar)))
         return self.pekerja.submit(self.tangan.process, cv2.cvtColor(kecil, cv2.COLOR_BGR2RGB))
 
-    def pilah_tangan(self, hasil):
-        """Kembalikan (titik kiri, titik kanan), masing-masing (21, 2) atau None."""
+    def pilah_tangan(self, hasil, waktu=0.0):
+        """Kembalikan (titik kiri, titik kanan), masing-masing (21, 3) atau None."""
         kiri = kanan = None
         if hasil is not None and hasil.multi_hand_landmarks:
             semua = [np.array([(p.x, p.y, getattr(p, "z", 0.0)) for p in t.landmark])
@@ -138,11 +164,40 @@ class Aplikasi:
             if len(semua) == 2:
                 # Dua tangan: yang di kiri layar (gambar sudah dicermin) adalah tangan kiri.
                 kiri, kanan = sorted(semua, key=lambda t: t[0, 0])
-            elif label[0] == "Left":
-                kiri = semua[0]
             else:
-                kanan = semua[0]
+                peran = self.peran_satu_tangan(semua[0][0, :2], label[0], waktu)
+                kiri, kanan = (semua[0], None) if peran == "kiri" else (None, semua[0])
+        if kiri is not None and kanan is not None:
+            self.satu = None  # dua tangan: peran dari posisi, pelacak satu tangan mulai ulang
+        for nama, t in (("kiri", kiri), ("kanan", kanan)):
+            if t is not None:
+                self.jejak[nama] = (t[0, :2].copy(), waktu)
         return (kanan, kiri) if self.tukar else (kiri, kanan)
+
+    def peran_satu_tangan(self, pos, label, waktu):
+        """Peran ("kiri"/"kanan") tangan yang terlihat sendirian, dari voting label."""
+        suara = 1.0 if label == "Left" else -1.0
+        t = self.satu
+        if t is not None and waktu - t["waktu"] < JEJAK_DETIK and np.linalg.norm(pos - t["pos"]) < JEJAK_JARAK:
+            # Tangan yang sama masih dilacak: tambahkan suaranya, ganti peran hanya kalau jelas.
+            skor = VOTING_PUDAR * t["skor"] + suara
+            peran = t["peran"]
+            if peran == "kiri" and skor < -VOTING_GANTI:
+                peran = "kanan"
+            elif peran == "kanan" and skor > VOTING_GANTI:
+                peran = "kiri"
+        else:
+            # Tangan baru. Kalau dekat posisi tangan yang barusan terlihat (misal tangan satunya
+            # baru keluar frame), ikut perannya. Kalau tidak, label + sedikit petunjuk sisi layar.
+            dekat = [(np.linalg.norm(pos - p), nama) for nama, (p, kapan) in self.jejak.items()
+                     if p is not None and waktu - kapan < JEJAK_DETIK]
+            if dekat and min(dekat)[0] < JEJAK_JARAK:
+                skor = (3.0 if min(dekat)[1] == "kiri" else -3.0) + suara
+            else:
+                skor = suara + (0.5 if pos[0] < 0.5 else -0.5)
+            peran = "kiri" if skor > 0 else "kanan"
+        self.satu = {"pos": pos.copy(), "waktu": waktu, "skor": skor, "peran": peran}
+        return peran
 
     def tombol(self, kode):
         """Mengembalikan False kalau aplikasi harus ditutup."""
@@ -155,25 +210,33 @@ class Aplikasi:
             self.warna = int(huruf)
             self.info(f"Warna {NAMA_PALET[self.warna]}")
         elif huruf == "u":
-            self.info("Undo" if self.dunia.undo() else "Tidak ada yang bisa di-undo")
+            # Di mode coret, undo dan hapus semua berlaku untuk coretan.
+            target = self.coretan if self.mode == "coret" else self.dunia
+            self.info("Undo" if target.undo() else "Tidak ada yang bisa di-undo")
         elif huruf == "c":
-            self.dunia.kosongkan()
-            self.info("Semua balok dihapus (U untuk batal)")
+            if self.mode == "coret":
+                self.coretan.kosongkan()
+                self.info("Semua coretan dihapus (U untuk batal)")
+            else:
+                self.dunia.kosongkan()
+                self.info("Semua balok dihapus (U untuk batal)")
         elif huruf == "s":
-            self.dunia.simpan(FILE_SIMPAN)
+            self.dunia.simpan(FILE_SIMPAN, {"coretan": self.coretan.ke_data()})
             self.info(f"Tersimpan ke {FILE_SIMPAN}")
         elif huruf == "l":
             try:
                 self.dunia.buka(FILE_SIMPAN)
+                with open(FILE_SIMPAN, encoding="utf-8") as f:
+                    self.coretan.dari_data(json.load(f).get("coretan", []))
                 self.info(f"Dibuka dari {FILE_SIMPAN}")
-            except (OSError, ValueError, KeyError) as e:
+            except (OSError, ValueError, KeyError, TypeError) as e:
                 self.info(f"Gagal membuka: {e}")
         elif huruf == "r":
             self.kamera.reset()
         elif huruf == "v":
             self.latar_kamera = not self.latar_kamera
         elif huruf == "m":
-            self.ganti_mode({"bangun": "orbit"}.get(self.mode, "bangun"))
+            self.ganti_mode({"bangun": "orbit", "orbit": "coret"}.get(self.mode, "bangun"))
         elif huruf == "i":
             self.bantuan = not self.bantuan
         elif huruf == "h":
@@ -239,6 +302,81 @@ class Aplikasi:
             return None
         return sel
 
+    # ---------- coret ----------
+    def tangan_coret(self, p, waktu):
+        """Tangan kiri di mode coret: tahan cubitan = pena turun."""
+        if p.kursor is None or not p.tahan:
+            self.coretan.selesai()
+            return
+        if self.coretan.aktif is None and self.kiri.ada and waktu - self.kiri_sejak < PENA_STABIL:
+            return  # tangan kiri baru muncul: bisa jadi tangan kanan yang salah terbaca
+        if p.mulai or self.coretan.aktif is None:
+            self.coretan.mulai(p.kursor, self.warna)
+        else:
+            self.coretan.tambah(p.kursor)
+
+    def ikuti_kursor(self, kursor):
+        """Geser coretan yang dipegang mengikuti kursor kanan."""
+        self.coretan.geser(self.pegang, kursor - self.kursor_pegang)
+        self.kursor_pegang = kursor.copy()
+        self.pegang_tepi = self.coretan.di_tepi(kursor)
+
+    def tangan_geser_coret(self, p, terlihat, waktu):
+        """Tangan kanan di mode coret: cubit coretan lalu seret untuk menggeser.
+
+        terlihat: kursor berasal dari tangan (atau mouse kalau tanpa kamera), bukan sisa
+        posisi mouse saat tangannya hilang. Mengembalikan (coretan yang disorot, akan dibuang).
+        """
+        if self.pegang is not None:
+            if p.kursor is not None and p.tahan and terlihat:
+                # Cubitan terbaca lagi: lanjut dari titik cubitan terakhir (gerakan selama
+                # tersendat tidak hilang). Loncatan besar = tangan terdeteksi di tempat lain.
+                if self.lepas_sejak is not None and np.linalg.norm(p.kursor - self.kursor_pegang) > 200:
+                    self.kursor_pegang = p.kursor.copy()
+                self.lepas_sejak, self.pegang_hilang = None, False
+                self.ikuti_kursor(p.kursor)
+                return self.pegang, self.pegang_tepi
+            # Cubitan terbaca lepas atau tangan hilang. Sering cuma salah baca sesaat saat
+            # tangan bergerak cepat, jadi tunggu LEPAS_TENGGANG detik sebelum benar-benar melepas.
+            # Selama menunggu coretan dibekukan: saat jari membuka, titik tengah jempol-telunjuk
+            # meloncat, dan kalau diikuti coretan bisa terseret menjauh dari tepi.
+            if self.lepas_sejak is None:
+                self.lepas_sejak = waktu
+            if p.kursor is None or not terlihat:
+                self.pegang_hilang = True
+            if waktu - self.lepas_sejak < LEPAS_TENGGANG:
+                return self.pegang, self.pegang_tepi
+            # Benar-benar dilepas. Dibuang kalau dilepas di tepi, atau tangan keluar frame
+            # sambil memegang coretan di dekat tepi (seperti melempar keluar layar).
+            dekat = self.pegang_hilang and self.coretan.di_tepi(self.kursor_pegang, TEPI_HILANG)
+            if self.pegang_tepi or dekat:
+                self.coretan.hapus(self.pegang)
+                self.info("Coretan dibuang (U untuk batal)")
+            self.pegang, self.pegang_tepi = None, False
+            self.lepas_sejak, self.pegang_hilang = None, False
+            self.sorot_lalu = (None, -1e9)
+            return None, False
+
+        if p.kursor is None or not terlihat:
+            return None, False
+        if p.mulai:
+            self.cubit_kanan_sejak = waktu
+        sorot = self.coretan.cari(p.kursor)
+        if sorot is not None:
+            self.sorot_lalu = (sorot, waktu)
+        # Boleh menangkap di awal cubitan, bukan cuma di frame pertamanya: kursor masih
+        # meluncur sebentar dari posisi jari terbuka ke titik cubitan.
+        if p.tahan and waktu - self.cubit_kanan_sejak < TANGKAP_AWAL:
+            calon, kapan = self.sorot_lalu
+            if (sorot is None and calon is not None and waktu - kapan < SOROT_INGAT
+                    and calon < self.coretan.jumlah()):
+                sorot = calon
+            if sorot is not None:
+                self.coretan.mulai_geser()
+                self.pegang, self.kursor_pegang = sorot, p.kursor.copy()
+                self.lepas_sejak, self.pegang_hilang = None, False
+        return sorot, False
+
     # ---------- satu frame ----------
     def zoom_dua_tangan(self):
         """Kedua tangan mencubit: dijauhkan = zoom in, didekatkan = zoom out."""
@@ -266,12 +404,19 @@ class Aplikasi:
         if mode != self.mode:
             self.mode = mode
             self.seret_kedalaman = None
+            self.coretan.selesai()
+            self.pegang, self.pegang_tepi = None, False
+            self.lepas_sejak, self.pegang_hilang = None, False
             self.info(f"Mode {mode} aktif")
 
     def frame(self, gambar_kamera, hasil, waktu=None):
         waktu = time.monotonic() if waktu is None else waktu
-        kiri, kanan = self.pilah_tangan(hasil)
+        kiri, kanan = self.pilah_tangan(hasil, waktu)
         self.kiri.perbarui(kiri, LEBAR, TINGGI)
+        if not self.kiri.ada:
+            self.kiri_sejak = None
+        elif self.kiri_sejak is None:
+            self.kiri_sejak = waktu
         self.kanan.perbarui(kanan, LEBAR, TINGGI)
 
         # Validator: gestur harus ditahan beberapa detik untuk mengganti mode.
@@ -286,6 +431,8 @@ class Aplikasi:
             self.ganti_mode("bangun")
         if self.val_genggam.perbarui(boleh and self.mode != "orbit" and self.kanan.genggam, waktu):
             self.ganti_mode("orbit")
+        if self.val_coret.perbarui(boleh and self.mode != "coret" and self.kiri.genggam, waktu):
+            self.ganti_mode("coret")
         # Ganti warna: jumlah jari dari tangan mana saja (kiri didahulukan).
         tangan = self.tangan_warna()
         jari = tangan.jari if tangan else None
@@ -300,7 +447,12 @@ class Aplikasi:
             layar = np.full((TINGGI, LEBAR, 3), (28, 22, 18), np.uint8)
 
         bayangan = target_hapus = None
-        if self.mode == "bangun":
+        sorot, buang = None, False
+        if self.mode == "coret":
+            self.tangan_coret(self.penunjuk(self.kiri, "kiri"), waktu)
+            terlihat = self.kanan.ada or self.tangan is None  # tanpa kamera: mouse
+            sorot, buang = self.tangan_geser_coret(self.penunjuk(self.kanan, "kanan"), terlihat, waktu)
+        elif self.mode == "bangun":
             bayangan = self.tangan_taruh(self.penunjuk(self.kiri, "kiri"))
             target_hapus = self.tangan_hapus(self.penunjuk(self.kanan, "kanan"))
         elif self.mode == "orbit":
@@ -324,6 +476,13 @@ class Aplikasi:
                     self.pan_mulai = None
 
         self.dunia.gambar(layar, self.kamera)
+        self.coretan.perbarui(0.0 if self.waktu_lalu is None else waktu - self.waktu_lalu)
+        self.waktu_lalu = waktu
+        self.coretan.gambar(layar, GARIS_PALET, sorot, buang)
+        if buang:
+            hud.panel(layar, 3, 3, LEBAR - 4, TINGGI - 4, r=14, alpha=0.0, tepi=MERAH)
+            hud.chip(layar, "Lepas untuk membuang", LEBAR / 2, TINGGI / 2 - 18, 15, MERAH, "semi",
+                     "tengah", titik=MERAH)
         if not self.kiri.cubit:
             self.dunia.gambar_kotak(layar, self.kamera, bayangan, GARIS_PALET[self.warna], 2)
         self.dunia.gambar_kotak(layar, self.kamera, target_hapus, MERAH, 2)
@@ -339,6 +498,8 @@ class Aplikasi:
     def gambar_tangan(self, layar, waktu):
         if self.mode == "bangun":
             peran = ((self.kiri, GARIS_PALET[self.warna], "Taruh"), (self.kanan, MERAH, "Hapus"))
+        elif self.mode == "coret":
+            peran = ((self.kiri, STRANGE, "Coret"), (self.kanan, STRANGE, "Geser"))
         elif self.mode == "orbit" and self.zoom_awal is not None:
             peran = ((self.kiri, ORANYE, ""), (self.kanan, ORANYE, ""))  # label ZOOM saja
         elif self.mode == "orbit":
@@ -358,6 +519,7 @@ class Aplikasi:
             for validator, syarat, w, teks in (
                 (self.val_buka, tangan.terbuka, CYAN, "Mode bangun"),
                 (self.val_genggam, tangan is self.kanan and tangan.genggam, ORANYE, "Mode orbit"),
+                (self.val_coret, tangan is self.kiri and tangan.genggam, STRANGE, "Mode coret"),
                 (self.val_warna, jari is not None and tangan is self.tangan_warna(),
                  GARIS_PALET[jari or 1], f"{jari} jari · {NAMA_PALET[jari or 1].capitalize()}"),
             ):
@@ -404,20 +566,24 @@ class Aplikasi:
         tinggi, lebar = layar.shape[:2]
         j = hud.JARAK
         # Kiri atas: mode aktif.
-        nama_mode, aksen = {"bangun": ("Mode Bangun", CYAN), "orbit": ("Mode Orbit", ORANYE)}.get(
+        nama_mode, aksen = {"bangun": ("Mode Bangun", CYAN), "orbit": ("Mode Orbit", ORANYE),
+                            "coret": ("Mode Coret", STRANGE)}.get(
             self.mode, ("Terkunci", hud.AKSEN_KUNCI))
         hud.chip(layar, nama_mode, j, j, 15, berat="semi", titik=aksen, pad=(14, 9))
         # Kanan atas: status.
         x1, *_ = hud.chip(layar, f"{self.fps:.0f} FPS", lebar - j, j, 13, hud.REDUP, jangkar="kanan",
                           pad=(12, 9))
-        hud.chip(layar, f"{self.dunia.jumlah()} balok", x1 - 8, j, 13, jangkar="kanan", pad=(12, 9))
+        jumlah = (f"{self.coretan.jumlah()} coretan" if self.mode == "coret"
+                  else f"{self.dunia.jumlah()} balok")
+        hud.chip(layar, jumlah, x1 - 8, j, 13, jangkar="kanan", pad=(12, 9))
         bawah_palet = self.gambar_palet(layar)
 
         # Bawah tengah: satu baris petunjuk sesuai mode + tombol bantuan.
         petunjuk = {
             "bangun": "Cubit kiri: taruh   ·   Cubit kanan: hapus   ·   Tahan + seret: banyak",
             "orbit": "Cubit kanan: putar   ·   Cubit kiri: geser   ·   Cubit dua tangan: zoom",
-        }.get(self.mode, "Buka tangan 2,5 dtk: mode bangun   ·   Genggam kanan 2,5 dtk: mode orbit")
+            "coret": "Cubit kiri: coret   ·   Cubit kanan: geser coretan   ·   Lepas di tepi: buang",
+        }.get(self.mode, "Buka tangan: mode bangun   ·   Genggam kanan: orbit   ·   Genggam kiri: coret")
         w_teks = hud.ukur(petunjuk, 14)[0]
         w_kunci = hud.ukur("I", 12, "semi")[0] + 10
         w_label = hud.ukur("Bantuan", 13)[0]
@@ -448,6 +614,7 @@ class Aplikasi:
         """Panel bantuan lengkap di kanan (tombol I)."""
         lebar = layar.shape[1]
         gestur = [("Buka tangan 2,5 dtk", "Mode bangun"), ("Genggam kanan 2,5 dtk", "Mode orbit"),
+                  ("Genggam kiri 2,5 dtk", "Mode coret"),
                   ("1–4 jari, 1 dtk", "Ganti warna"), ("Cubit kiri / kanan", "Taruh / hapus"),
                   ("Tahan cubit + seret", "Banyak balok")]
         tombol = [("1–4", "Warna"), ("U", "Undo"), ("C", "Hapus semua"), ("S", "Simpan"),

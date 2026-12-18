@@ -20,6 +20,7 @@ Saat dibuka aplikasi **terkunci**. Tahan gestur selama **2,5 detik** untuk mengg
 |---|---|
 | Tangan terbuka penuh (jari lurus dan renggang), kiri atau kanan | **Bangun** |
 | Tangan kanan digenggam penuh | **Orbit** |
+| Tangan kiri digenggam penuh | **Coret** |
 
 Validator tidak jalan untuk mode yang sedang aktif, dan berhenti sebentar setelah ada cubitan, supaya tidak terpicu tanpa sengaja.
 
@@ -46,6 +47,23 @@ Acungkan jari berurutan dari telunjuk dengan **jempol dilipat**, tahan **1 detik
 | 4 jari (jempol dilipat) | Merah |
 
 Kalau jempol ikut keluar, gestur tidak dihitung (supaya tidak tertukar dengan tangan terbuka atau ancang-ancang cubit). Lama tahan diatur lewat `TAHAN_WARNA` di `tangan.py`.
+
+**Mode coret**
+
+Coretan 2D di atas layar (tidak ikut berputar saat orbit), bergaya neon tipis dengan aura oren dan percikan ala Doctor Strange.
+
+| Gerakan | Hasil |
+|---|---|
+| Tahan cubit kiri lalu gerakkan | Mencoret (warna inti dari palet 1-4 jari, aura selalu oren) |
+| Cubit kanan di atas coretan lalu seret | Menggeser coretan |
+| Seret coretan ke tepi layar lalu lepas | Membuang coretan (layar diberi bingkai merah) |
+| Seret coretan sampai tangan keluar frame di dekat tepi | Membuang coretan juga (seperti melempar keluar layar) |
+
+Deteksi yang tersendat sesaat (cubitan terbaca lepas atau tangan hilang kurang dari 0,3 detik) tidak melepas coretan yang sedang dipegang. Pengaturannya di `coretan.py`: `LEPAS_TENGGANG`, `RADIUS_PILIH`, `TANGKAP_AWAL`, `TEPI_BUANG`, `TEPI_HILANG`.
+
+Supaya cubitan tangan kanan tidak ikut mencoret: kalau cuma satu tangan terlihat, label kiri/kanan dari MediaPipe di-voting selama tangan itu dilacak (`VOTING_PUDAR`, `VOTING_GANTI` di `main.py`), pena baru turun setelah tangan kiri terlihat stabil 0,15 detik (`PENA_STABIL`), dan coretan yang lebih pendek dari 12 px dibatalkan (`PANJANG_MIN`).
+
+Di mode coret, `U` membatalkan coretan terakhir dan `C` menghapus semua coretan. Coretan ikut tersimpan di `dunia.json`. Gaya diatur di bagian atas `coretan.py`: `TEBAL_INTI`, `AURA`, `AURA_SEBAR`, `PERCIK_PENA`, `PERCIK_CAHAYA`, `BARA_PER_DETIK`.
 
 **Mode orbit**
 
@@ -76,6 +94,7 @@ jalankan.bat --tanpa-kamera  :: mouse dan keyboard saja
 - `main.py`: kamera, mode dan validator, taruh/hapus, orbit, pan, zoom, HUD
 - `dunia.py`: data balok, kamera orbit, raycast kursor, renderer hologram, simpan/buka
 - `hud.py`: komponen tampilan (panel membulat, chip, teks halus dengan Pillow)
+- `coretan.py`: data coretan, geser/buang, aura, dan percikan
 - `tangan.py`: deteksi cubit, tangan terbuka, genggam, jumlah jari, dan validator tahan
 
 Pengaturan yang bisa diubah ada di bagian atas tiap file, misalnya `CUBIT_TUTUP`, `TAHAN_DETIK`, `ZOOM_SENSITIF`, `PAN_TUNDA`, `TRANSPARAN`, `NYALA`, `TERANG_GARIS`, dan `TEBAL_GARIS`.
