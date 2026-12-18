@@ -1,0 +1,9 @@
+# MediaPipe dipasang terpisah di jalankan.bat dengan --no-deps.
+numpy==1.26.4
+opencv-contrib-python==4.11.0.86
+protobuf==4.25.8
+absl-py
+attrs
+flatbuffers
+matplotlib
+sounddevice
