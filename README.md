@@ -2,6 +2,16 @@
 
 Bangun balok hologram 3D dengan tangan lewat webcam. Tangan dilacak MediaPipe Hands, lalu balok berupa kerangka (isi tipis, glow redup) digambar melayang di atas gambar kamera dengan OpenCV + NumPy (proyeksi perspektif dan painter's algorithm, tanpa engine 3D).
 
+## Tampilan (HUD)
+
+Panel gelap semi-transparan dengan font Segoe UI, supaya gambar kamera tetap dominan:
+
+- **Kiri atas:** mode aktif (Terkunci / Bangun / Orbit)
+- **Atas tengah:** palet 4 warna, nomor jarinya, dan nama warna aktif
+- **Kanan atas:** jumlah balok dan FPS
+- **Bawah tengah:** petunjuk singkat sesuai mode
+- **Tombol `I`:** panel bantuan lengkap (semua gestur dan tombol)
+
 ## Mode dan validator
 
 Saat dibuka aplikasi **terkunci**. Tahan gestur selama **2,5 detik** untuk mengganti mode. Selama ditahan, cincin progres muncul di telapak tangan.
@@ -47,7 +57,7 @@ Kalau jempol ikut keluar, gestur tidak dihitung (supaya tidak tertukar dengan ta
 
 ## Tombol
 
-`1-4` warna · `U` undo · `C` hapus semua · `S` simpan · `L` buka (`dunia.json`) · `M` ganti mode · panah orbit · `+`/`-` zoom · `R` reset kamera · `V` latar kamera · `H` tukar tangan · `Q` keluar
+`1-4` warna · `U` undo · `C` hapus semua · `S` simpan · `L` buka (`dunia.json`) · `M` ganti mode · panah orbit · `+`/`-` zoom · `R` reset kamera · `V` latar kamera · `H` tukar tangan · `I` bantuan · `Q` keluar
 
 Tanpa tangan, mouse juga bisa dipakai di mode bangun: klik/seret kiri untuk taruh, klik/seret kanan untuk hapus.
 
@@ -65,8 +75,9 @@ jalankan.bat --tanpa-kamera  :: mouse dan keyboard saja
 
 - `main.py`: kamera, mode dan validator, taruh/hapus, orbit, pan, zoom, HUD
 - `dunia.py`: data balok, kamera orbit, raycast kursor, renderer hologram, simpan/buka
+- `hud.py`: komponen tampilan (panel membulat, chip, teks halus dengan Pillow)
 - `tangan.py`: deteksi cubit, tangan terbuka, genggam, jumlah jari, dan validator tahan
 
 Pengaturan yang bisa diubah ada di bagian atas tiap file, misalnya `CUBIT_TUTUP`, `TAHAN_DETIK`, `ZOOM_SENSITIF`, `PAN_TUNDA`, `TRANSPARAN`, `NYALA`, `TERANG_GARIS`, dan `TEBAL_GARIS`.
 
-**Teknologi:** Python 3.11, MediaPipe Hands, OpenCV, NumPy
+**Teknologi:** Python 3.11, MediaPipe Hands, OpenCV, NumPy, Pillow

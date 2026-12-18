@@ -6,4 +6,5 @@ absl-py
 attrs
 flatbuffers
 matplotlib
+pillow  # font halus di HUD (biasanya sudah ikut matplotlib)
 sounddevice

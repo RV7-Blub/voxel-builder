@@ -22,15 +22,16 @@ import numpy as np
 
 from dunia import GARIS_PALET, NAMA_PALET, PALET, Dunia, Kamera
 from tangan import TAHAN_WARNA, TULANG, Tangan, Validator
+import hud
 
 JENDELA = "Voxel Builder"
 LEBAR, TINGGI = 1280, 720
 LEBAR_PROSES = 640  # deteksi tangan memakai gambar kecil supaya lancar
 FILE_SIMPAN = "dunia.json"
-PUTIH = (255, 255, 255)
-MERAH = (80, 80, 255)
-CYAN = (230, 220, 40)
-ORANYE = (40, 160, 255)
+MERAH = hud.BAHAYA
+CYAN = hud.AKSEN_BANGUN
+ORANYE = hud.AKSEN_ORBIT
+WARNA_TULANG = (200, 180, 70)  # kerangka tangan, sengaja tidak terlalu terang
 
 # Zoom dua tangan (mode orbit). Makin kecil ZOOM_SENSITIF makin pelan zoom-nya.
 ZOOM_SENSITIF = 0.5  # tangan 2x lebih jauh -> zoom ~1.4x
@@ -38,23 +39,9 @@ ZOOM_ZONA_MATI = 0.05  # perubahan jarak tangan di bawah 5% diabaikan
 ZOOM_HALUS = 0.25  # 0..1, makin kecil makin halus meluncurnya
 JEDA_SETELAH_CUBIT = 1.0  # detik; validator diam sebentar setelah cubitan dilepas
 PAN_TUNDA = 0.15  # detik cubit kiri ditahan sendirian sebelum mulai menggeser (pan)
-UKURAN_KOTAK, JARAK_KOTAK, ATAS_KOTAK = 46, 56, 14
 
 # Kode tombol panah dari cv2.waitKeyEx di Windows
 KIRI, ATAS, KANAN, BAWAH = 2424832, 2490368, 2555904, 2621440
-
-
-def tulis(layar, teks, posisi, skala=0.55, warna=PUTIH):
-    posisi = (int(posisi[0]), int(posisi[1]))
-    cv2.putText(layar, teks, posisi, cv2.FONT_HERSHEY_SIMPLEX, skala, (0, 0, 0), 4, cv2.LINE_AA)
-    cv2.putText(layar, teks, posisi, cv2.FONT_HERSHEY_SIMPLEX, skala, warna, 1, cv2.LINE_AA)
-
-
-def kotak_palet(i, lebar):
-    """Posisi kotak warna ke-i (1..4) di atas layar."""
-    jumlah = len(PALET) - 1
-    x = lebar // 2 - jumlah * JARAK_KOTAK // 2 + (i - 1) * JARAK_KOTAK
-    return x, ATAS_KOTAK, x + UKURAN_KOTAK, ATAS_KOTAK + UKURAN_KOTAK
 
 
 def buka_kamera(nomor):
@@ -86,6 +73,8 @@ class Aplikasi:
         self.warna = 1
         self.tukar = False  # tombol H: tukar peran tangan kiri/kanan
         self.latar_kamera = True
+        self.bantuan = False  # tombol I: panel bantuan lengkap
+        self.fps = 0.0
         self.pesan, self.waktu_pesan = "", 0.0
         # Seret taruh: kedalaman bidang tempat balok disusun dan titik seret terakhir.
         self.seret_kedalaman = None
@@ -164,7 +153,7 @@ class Aplikasi:
             return False
         if huruf and "1" <= huruf <= str(len(PALET) - 1):
             self.warna = int(huruf)
-            self.info(f"Warna: {NAMA_PALET[self.warna]}")
+            self.info(f"Warna {NAMA_PALET[self.warna]}")
         elif huruf == "u":
             self.info("Undo" if self.dunia.undo() else "Tidak ada yang bisa di-undo")
         elif huruf == "c":
@@ -185,6 +174,8 @@ class Aplikasi:
             self.latar_kamera = not self.latar_kamera
         elif huruf == "m":
             self.ganti_mode({"bangun": "orbit"}.get(self.mode, "bangun"))
+        elif huruf == "i":
+            self.bantuan = not self.bantuan
         elif huruf == "h":
             self.tukar = not self.tukar
             self.info("Peran tangan ditukar" if self.tukar else "Peran tangan normal")
@@ -275,7 +266,7 @@ class Aplikasi:
         if mode != self.mode:
             self.mode = mode
             self.seret_kedalaman = None
-            self.info(f"MODE {mode.upper()} AKTIF")
+            self.info(f"Mode {mode} aktif")
 
     def frame(self, gambar_kamera, hasil, waktu=None):
         waktu = time.monotonic() if waktu is None else waktu
@@ -300,7 +291,7 @@ class Aplikasi:
         jari = tangan.jari if tangan else None
         if self.val_warna.perbarui(jari if boleh else None, waktu):
             self.warna = jari
-            self.info(f"Warna: {NAMA_PALET[jari]}")
+            self.info(f"Warna {NAMA_PALET[jari]}")
 
         if gambar_kamera is not None and self.latar_kamera:
             # Sedikit diredupkan supaya hologram lebih nyala.
@@ -339,78 +330,151 @@ class Aplikasi:
         self.gambar_tangan(layar, waktu)
         if self.mode == "orbit" and self.zoom_awal is not None:
             a, b = (tuple(t.kursor.astype(int)) for t in (self.kiri, self.kanan))
-            cv2.line(layar, a, b, ORANYE, 2, cv2.LINE_AA)
-            tengah = ((a[0] + b[0]) // 2 - 60, min(a[1], b[1]) - 30)
-            tulis(layar, f"ZOOM {self.zoom_awal[1] / self.kamera.jarak:.2f}x", tengah, 0.7, ORANYE)
+            cv2.line(layar, a, b, ORANYE, 1, cv2.LINE_AA)
+            hud.chip(layar, f"Zoom {self.zoom_awal[1] / self.kamera.jarak:.2f}×", (a[0] + b[0]) / 2,
+                     min(a[1], b[1]) - 50, 15, ORANYE, "semi", "tengah")
         self.gambar_hud(layar)
         return layar
 
     def gambar_tangan(self, layar, waktu):
         if self.mode == "bangun":
-            peran = ((self.kiri, GARIS_PALET[self.warna], "KIRI: taruh"), (self.kanan, MERAH, "KANAN: hapus"))
+            peran = ((self.kiri, GARIS_PALET[self.warna], "Taruh"), (self.kanan, MERAH, "Hapus"))
         elif self.mode == "orbit" and self.zoom_awal is not None:
-            peran = ((self.kiri, ORANYE, ""), (self.kanan, ORANYE, ""))  # tulisan ZOOM saja
+            peran = ((self.kiri, ORANYE, ""), (self.kanan, ORANYE, ""))  # label ZOOM saja
         elif self.mode == "orbit":
-            peran = ((self.kiri, ORANYE, "KIRI: cubit = geser, bareng kanan = zoom"),
-                     (self.kanan, ORANYE, "KANAN: cubit = orbit"))
+            peran = ((self.kiri, ORANYE, "Geser"), (self.kanan, ORANYE, "Putar"))
         else:
             peran = ((self.kiri, (150, 150, 150), ""), (self.kanan, (150, 150, 150), ""))
         for tangan, warna, nama in peran:
             if not tangan.ada:
                 continue
+            titik = tangan.titik.round().astype(int)
+            for a, b in TULANG:
+                cv2.line(layar, tuple(titik[a]), tuple(titik[b]), WARNA_TULANG, 1, cv2.LINE_AA)
+            for x, y in titik:
+                cv2.circle(layar, (int(x), int(y)), 2, (235, 235, 235), -1, cv2.LINE_AA)
             # Cincin progres validator di telapak tangan.
             jari = tangan.jari if tangan.jari == self.val_warna.nilai else None
             for validator, syarat, w, teks in (
-                (self.val_buka, tangan.terbuka, CYAN, "tahan terbuka: mode bangun"),
-                (self.val_genggam, tangan is self.kanan and tangan.genggam, ORANYE,
-                 "tahan genggam: mode orbit"),
+                (self.val_buka, tangan.terbuka, CYAN, "Mode bangun"),
+                (self.val_genggam, tangan is self.kanan and tangan.genggam, ORANYE, "Mode orbit"),
                 (self.val_warna, jari is not None and tangan is self.tangan_warna(),
-                 GARIS_PALET[jari or 1], f"{jari} jari: {NAMA_PALET[jari or 1]}"),
+                 GARIS_PALET[jari or 1], f"{jari} jari · {NAMA_PALET[jari or 1].capitalize()}"),
             ):
                 p = validator.progres(waktu)
                 if syarat and p is not None:
                     pusat = tuple(tangan.telapak.astype(int))
-                    cv2.circle(layar, pusat, 42, (60, 60, 60), 4, cv2.LINE_AA)
-                    cv2.ellipse(layar, pusat, (42, 42), -90, 0, 360 * p, w, 5, cv2.LINE_AA)
-                    tulis(layar, f"{teks} {p * 100:.0f}%", (pusat[0] - 110, pusat[1] + 66), 0.5, w)
-            titik = tangan.titik.round().astype(int)
-            for a, b in TULANG:
-                cv2.line(layar, tuple(titik[a]), tuple(titik[b]), (230, 220, 40), 2, cv2.LINE_AA)
-            for x, y in titik:
-                cv2.circle(layar, (int(x), int(y)), 3, PUTIH, -1, cv2.LINE_AA)
+                    cv2.circle(layar, pusat, 38, (70, 50, 38), 3, cv2.LINE_AA)
+                    cv2.ellipse(layar, pusat, (38, 38), -90, 0, 360 * p, w, 4, cv2.LINE_AA)
+                    hud.chip(layar, f"{teks}  {p * 100:.0f}%", pusat[0], pusat[1] + 50, 13,
+                             jangkar="tengah", titik=w)
             x, y = tangan.kursor.astype(int)
-            cv2.circle(layar, (x, y), 9 if tangan.cubit else 6, warna, -1 if tangan.cubit else 2, cv2.LINE_AA)
-            cv2.circle(layar, (x, y), 10, PUTIH, 1, cv2.LINE_AA)
+            cv2.circle(layar, (x, y), 9 if tangan.cubit else 7, warna, -1 if tangan.cubit else 2, cv2.LINE_AA)
+            cv2.circle(layar, (x, y), 11, (235, 235, 235), 1, cv2.LINE_AA)
             if nama:
-                tulis(layar, nama, (x + 16, y - 12), 0.5)
+                hud.chip(layar, nama, x + 18, y - 30, 12, titik=warna, pad=(9, 5))
+
+    def gambar_palet(self, layar):
+        """Panel warna di atas tengah: 4 contoh warna, nomor jarinya, dan nama warna aktif."""
+        lebar = layar.shape[1]
+        sisi, sela, pad = 34, 10, 12
+        nama = NAMA_PALET[self.warna].capitalize()
+        lebar_nama = max(hud.ukur(nama, 16, "semi")[0], hud.ukur("1–4 jari", 12)[0])
+        lebar_panel = pad + 4 * sisi + 3 * sela + pad + 1 + pad + lebar_nama + pad
+        x1, y1 = lebar // 2 - lebar_panel // 2, hud.JARAK
+        y2 = y1 + 10 + sisi + 22
+        hud.panel(layar, x1, y1, x1 + lebar_panel, y2)
+        for i in range(1, len(PALET)):
+            kx = x1 + pad + (i - 1) * (sisi + sela)
+            ky = y1 + 10
+            dipilih = i == self.warna
+            if dipilih:
+                hud.kotak_warna(layar, kx - 4, ky - 4, kx + sisi + 4, ky + sisi + 4, hud.PANEL, 11,
+                                tepi=hud.TEKS, tebal=2)
+            hud.kotak_warna(layar, kx, ky, kx + sisi, ky + sisi, PALET[i], 8, tepi=(120, 120, 120))
+            hud.teks(layar, str(i), kx + sisi / 2, ky + sisi + 3, 12,
+                     hud.TEKS if dipilih else hud.REDUP, "semi" if dipilih else "biasa", "tengah")
+        xg = x1 + pad + 4 * sisi + 3 * sela + pad
+        cv2.line(layar, (xg, y1 + 12), (xg, y2 - 12), hud.TEPI, 1, cv2.LINE_AA)
+        hud.teks(layar, nama, xg + pad, y1 + 12, 16, hud.TEKS, "semi")
+        hud.teks(layar, "1–4 jari", xg + pad, y1 + 36, 12, hud.REDUP)
+        return y2
 
     def gambar_hud(self, layar):
         tinggi, lebar = layar.shape[:2]
-        for i in range(1, len(PALET)):
-            x1, y1, x2, y2 = kotak_palet(i, lebar)
-            cv2.rectangle(layar, (x1, y1), (x2, y2), PALET[i], -1)
-            tepi = PUTIH if i == self.warna else (110, 110, 110)
-            cv2.rectangle(layar, (x1, y1), (x2, y2), tepi, 3 if i == self.warna else 1)
-            tulis(layar, str(i), (x1 + 4, y2 - 6), 0.45)
-        x1 = kotak_palet(1, lebar)[0]
-        tulis(layar, "acungkan 1-4 jari (jempol dilipat) 1 dtk = ganti warna",
-              (x1 - 120, ATAS_KOTAK + UKURAN_KOTAK + 22), 0.45, (200, 200, 200))
-        tulis(layar, f"Warna: {NAMA_PALET[self.warna]}  |  Balok: {self.dunia.jumlah()}",
-              (14, tinggi - 44))
-        bantuan = {
-            "bangun": "Kiri: cubit = taruh, tahan + seret = banyak balok  |  "
-                      "Kanan: cubit = hapus, tahan + seret = hapus banyak",
-            "orbit": "Kanan cubit = putar  |  Kiri cubit = geser  |  Kiri + kanan cubit: "
-                     "jauhkan/dekatkan = zoom  |  buka tangan 2.5 dtk = mode bangun",
-        }.get(self.mode, "Buka tangan 2.5 detik = mode bangun  |  genggam tangan kanan 2.5 detik = mode orbit")
-        tulis(layar, bantuan, (14, tinggi - 16), 0.45)
-        tulis(layar, "1-4 warna  U undo  C hapus semua  S simpan  L buka  M ganti mode  panah/+- kamera  "
-              "R reset  V latar  H tukar  Q keluar", (14, tinggi - 70), 0.45, (200, 200, 200))
-        teks_mode, warna_mode = {"bangun": ("MODE: BANGUN", CYAN), "orbit": ("MODE: ORBIT", ORANYE)}.get(
-            self.mode, ("MODE: TERKUNCI", (170, 170, 170)))
-        tulis(layar, teks_mode, (14, 58), 0.7, warna_mode)
-        if time.monotonic() - self.waktu_pesan < 2.0:
-            tulis(layar, self.pesan, (lebar // 2 - 120, 125), 0.7, (90, 255, 255))
+        j = hud.JARAK
+        # Kiri atas: mode aktif.
+        nama_mode, aksen = {"bangun": ("Mode Bangun", CYAN), "orbit": ("Mode Orbit", ORANYE)}.get(
+            self.mode, ("Terkunci", hud.AKSEN_KUNCI))
+        hud.chip(layar, nama_mode, j, j, 15, berat="semi", titik=aksen, pad=(14, 9))
+        # Kanan atas: status.
+        x1, *_ = hud.chip(layar, f"{self.fps:.0f} FPS", lebar - j, j, 13, hud.REDUP, jangkar="kanan",
+                          pad=(12, 9))
+        hud.chip(layar, f"{self.dunia.jumlah()} balok", x1 - 8, j, 13, jangkar="kanan", pad=(12, 9))
+        bawah_palet = self.gambar_palet(layar)
+
+        # Bawah tengah: satu baris petunjuk sesuai mode + tombol bantuan.
+        petunjuk = {
+            "bangun": "Cubit kiri: taruh   ·   Cubit kanan: hapus   ·   Tahan + seret: banyak",
+            "orbit": "Cubit kanan: putar   ·   Cubit kiri: geser   ·   Cubit dua tangan: zoom",
+        }.get(self.mode, "Buka tangan 2,5 dtk: mode bangun   ·   Genggam kanan 2,5 dtk: mode orbit")
+        w_teks = hud.ukur(petunjuk, 14)[0]
+        w_kunci = hud.ukur("I", 12, "semi")[0] + 10
+        w_label = hud.ukur("Bantuan", 13)[0]
+        lebar_panel = 16 + w_teks + 20 + 1 + 16 + w_kunci + 8 + w_label + 16
+        px1, py1 = lebar // 2 - lebar_panel // 2, tinggi - j - 38
+        hud.panel(layar, px1, py1, px1 + lebar_panel, py1 + 38)
+        hud.teks(layar, petunjuk, px1 + 16, py1 + 9, 14, hud.TEKS)
+        xg = px1 + 16 + w_teks + 20
+        cv2.line(layar, (xg, py1 + 10), (xg, py1 + 28), hud.TEPI, 1, cv2.LINE_AA)
+        w = hud.tombol_kunci(layar, "I", xg + 16, py1 + 10)
+        hud.teks(layar, "Bantuan", xg + 16 + w + 8, py1 + 9, 13,
+                 hud.TEKS if self.bantuan else hud.REDUP)
+
+        # Notifikasi singkat di bawah palet, memudar di akhir.
+        umur = time.monotonic() - self.waktu_pesan
+        if umur < 2.0 and self.pesan:
+            pudar = min(1.0, (2.0 - umur) / 0.35)
+            w, h = hud.ukur(self.pesan, 15, "semi")
+            nx1, ny1 = lebar // 2 - (w + 28) // 2, bawah_palet + 10
+            hud.panel(layar, nx1, ny1, nx1 + w + 28, ny1 + h + 14, alpha=hud.PANEL_ALPHA * pudar,
+                      tepi=None)
+            hud.teks(layar, self.pesan, nx1 + 14, ny1 + 6, 15, hud.TEKS, "semi", alpha=pudar)
+
+        if self.bantuan:
+            self.gambar_bantuan(layar)
+
+    def gambar_bantuan(self, layar):
+        """Panel bantuan lengkap di kanan (tombol I)."""
+        lebar = layar.shape[1]
+        gestur = [("Buka tangan 2,5 dtk", "Mode bangun"), ("Genggam kanan 2,5 dtk", "Mode orbit"),
+                  ("1–4 jari, 1 dtk", "Ganti warna"), ("Cubit kiri / kanan", "Taruh / hapus"),
+                  ("Tahan cubit + seret", "Banyak balok")]
+        tombol = [("1–4", "Warna"), ("U", "Undo"), ("C", "Hapus semua"), ("S", "Simpan"),
+                  ("L", "Buka"), ("M", "Ganti mode"), ("H", "Tukar tangan"), ("V", "Latar kamera"),
+                  ("← →", "Orbit"), ("+ −", "Zoom"), ("R", "Reset kamera"), ("Q", "Keluar")]
+        baris = 24
+        lebar_panel = 330
+        tinggi_panel = 16 + 22 + 10 + 18 + len(gestur) * baris + 12 + 18 + (len(tombol) + 1) // 2 * baris + 12
+        x1, y1 = lebar - hud.JARAK - lebar_panel, hud.JARAK + 48
+        hud.panel(layar, x1, y1, x1 + lebar_panel, y1 + tinggi_panel, alpha=0.85)
+        x, y = x1 + 18, y1 + 14
+        hud.teks(layar, "Bantuan", x, y, 17, hud.TEKS, "semi")
+        y += 34
+        hud.teks(layar, "GESTUR", x, y, 11, hud.REDUP, "semi")
+        y += 18
+        for kiri, kanan in gestur:
+            hud.teks(layar, kiri, x, y, 13, hud.TEKS)
+            hud.teks(layar, kanan, x1 + lebar_panel - 18, y, 13, hud.REDUP, jangkar="kanan")
+            y += baris
+        y += 12
+        hud.teks(layar, "TOMBOL", x, y, 11, hud.REDUP, "semi")
+        y += 18
+        kolom = (lebar_panel - 36) // 2
+        for i, (kunci, arti) in enumerate(tombol):
+            kx, ky = x + (i % 2) * kolom, y + (i // 2) * baris
+            w = hud.tombol_kunci(layar, kunci, kx, ky + 1)
+            hud.teks(layar, arti, kx + w + 8, ky, 13, hud.TEKS)
 
     def tutup(self):
         self.pekerja.shutdown()
@@ -452,7 +516,7 @@ def main():
             sekarang = time.monotonic()
             fps = fps * 0.9 + 0.1 / max(sekarang - sebelum, 1e-3)
             sebelum = sekarang
-            tulis(layar, f"{fps:.0f} FPS", (14, 28))
+            aplikasi.fps = fps
             cv2.imshow(JENDELA, layar)
             if not aplikasi.tombol(cv2.waitKeyEx(1)):
                 break
